@@ -7,7 +7,7 @@ Wallpaper Engine web wallpaper made with three.js: a ray-traced Schwarzschild bl
 
 Each page is one 3D world: the black hole is a fixed object in the sky and the mouse only moves the camera, so grass, house, astronaut and hole slide against each other with correct depth.
 
-Quality comes first: the default is full-quality per-pixel geodesic ray tracing. Lower the Quality option if your GPU struggles.
+The default retains 240-step geodesic tracing at up to 1280 x 720 internal pixels and 60 FPS. Physical render pixels are capped independently of display size and device pixel ratio to limit GPU work on HiDPI/4K displays. After a WebGL context reset the renderer recreates post-processing buffers at a reduced resolution. Lower the Quality option for a smaller pixel budget.
 
 ![preview](preview.jpg)
 
@@ -26,8 +26,8 @@ Both pages also open in any browser (`file://` works): `index.html` and `viola.h
 Quality (Low / Medium / High), FPS limit, Glow, Animation speed, Mouse parallax, Stars, Light rays, HUD, Mouse control (Follow cursor / Drag / Off).
 
 Controls:
-- **Follow cursor** (default): the camera pans, drifts and rises a little with the pointer, no click needed. Wallpaper Engine passes mouse *movement* to a desktop wallpaper but usually swallows the *clicks* (Explorer's desktop icons take them), so the default does not depend on them.
-- **Drag** (when the host delivers button events, e.g. `interactive.bat` in a window): the cursor turns into a grab hand and the world follows it sideways, drag up = climb (Aurum: ALT 1.9 m → 32 m, lens 107 → 23 mm and the camera dollies back with it; in Viola the camera also pulls back so the astronaut stays in view), double click = reset. Works in Follow mode too.
+- **Follow cursor** (Wallpaper Engine default): the camera pans, drifts and rises a little with the pointer, no click needed. Wallpaper Engine passes mouse *movement* to a desktop wallpaper but usually swallows the *clicks* (Explorer's desktop icons take them), so the default does not depend on them.
+- **Drag** (browser default; when the host delivers button events): the cursor turns into a grab hand and the world follows it sideways, drag up = climb (Aurum: ALT 1.9 m → 32 m, lens 107 → 23 mm and the camera dollies back with it; in Viola the camera also pulls back so the astronaut stays in view), double click = reset. Works in Follow mode too.
 - **Lens**: mouse wheel, or the ruler on the right edge (23 – 107 mm). The wheel works on the desktop as well.
 - Arrow up / down also climb. With the HUD on, nothing else is shown except title, telemetry (ALT, HORIZON, time, FPS, render scale), ruler.
 
@@ -42,6 +42,11 @@ npm run serve      # http://127.0.0.1:8123  (index.html?q=medium&fps=30, viola.h
 ```
 
 `window.__capture()` returns a JPEG of the current frame (used to make `preview.jpg`).
+Performance keeps quality presets, pixel budgets, ray steps and scene densities unchanged. The frame limiter retains leftover time instead of losing fractional frames. The synchronized `__bench` helper includes CPU submission and GPU completion time; it is not a pure GPU timestamp. For a local before/after comparison, save the previous Aurum bundle as `dist/perf-baseline.js`, then open `/tools/performance-comparison.html?alt=2.75` or `?alt=24`. Both variants use the same random seed and internal resolution, alternate seven timing batches and compare captured pixels. Add `&pacing=1` for four live FPS samples using each build's default limit; this separates frame-limit improvements from GPU throughput.
+
+Interaction regression: open `/tools/interaction-regression.html?q=high` (also `medium` / `low`) to sweep zoom in both directions, drag and release. Each 91-frame run samples final image brightness and inspects linear HDR pixels before bloom. The grass shader clamps interpolated blade height before fractional powers: tiny negative edge values previously generated NaN pixels which bloom could spread across the entire frame. GPU probes are available only with `diagnostics=1`.
+
+Browser regression checks (run the local server first): open `/tools/render-smoke.html?recovery=1` for four simulation timestamps plus forced WebGL context loss/recovery. Use `?view=close` or `?scene=viola` for the close farm view or the shared Viola shaders. The checks detect black frames from sampled image brightness; they do not establish pixel equality with the reference video or prove indefinite GPU stability.
 
 ## Layout
 
@@ -55,3 +60,12 @@ npm run serve      # http://127.0.0.1:8123  (index.html?q=medium&fps=30, viola.h
 ## 3D models
 
 `assets/models/house.glb` (farmhouse with wing, porch, chimney) and `truck.glb` (pickup) were modelled in Blender through [Blender Copilot](https://github.com/halilogia/Blender-Copilot)'s MCP bridge; the scripts are in `tools/blender/`. `npm run build` embeds the `.glb` files into `dist/aurum-page.js` as data URLs, so the wallpaper needs no file access at run time. Materials named `glass` glow (windows, lamps); everything else is drawn as a rim-lit silhouette. The dog and the astronaut are built in code from primitives. (`build_models.py` can still build a windmill; it was removed from the scene because the reference does not have one.)
+
+## Documentation
+- [Architecture](ARCHITECTURE.md)
+- [Roadmap](ROADMAP.md)
+- [Changelog](CHANGELOG.md)
+- [Knowledge](KNOWLEDGE.md)
+- [Tasks](TASKS.md)
+- [Agents](AGENTS.md)
+- [Design System](DESIGN.md)

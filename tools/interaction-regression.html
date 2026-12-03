@@ -1,0 +1,34 @@
+<!doctype html><html lang="en" translate="no"><meta charset="utf-8"><meta name="google" content="notranslate"><title>Zoom and drag regression</title>
+<style>body{background:#161616;color:#eee;font:13px monospace}iframe{width:960px;height:540px;border:0}pre{white-space:pre-wrap}img{width:480px}</style>
+<pre id="status">Running interaction sweep...</pre><iframe></iframe><img id="failure"><script>
+const options=new URLSearchParams(location.search), quality=['low','medium','high'].includes(options.get('q'))?options.get('q'):'medium';
+const out=document.querySelector('pre'),f=document.querySelector('iframe'),results=[],failures=[];
+const delay=ms=>new Promise(r=>setTimeout(r,ms)); let t=120;
+async function step(label){
+ const w=f.contentWindow; const uri=w.__capture(t+=1/15); const p=w.__probe();
+ const image=new Image();image.src=uri;await image.decode();const c=document.createElement('canvas');c.width=160;c.height=90;const x=c.getContext('2d');x.drawImage(image,0,0,160,90);
+ const data=x.getImageData(0,0,160,90).data;let sum=0,lit=0;for(let i=0;i<data.length;i+=4){const v=data[i]+data[i+1]+data[i+2];sum+=v;if(v>30)lit++;}
+ const result={label,...p,lit,brightness:Math.round(sum/43200)}; results.push(result);
+ if(p.invalid||!p.matrixFinite||p.glError||lit<500){
+  if(!failures.length){document.querySelector('img').src=uri;result.isolate={noModels:w.__probe({models:true}).invalid,noGrass:w.__probe({grass:true}).invalid,noSky:w.__probe({sky:true}).invalid};}
+  failures.push(result);
+ }
+ out.textContent=JSON.stringify({frames:results.length,failures:failures.length,last:result,firstFailure:failures[0]},null,2);
+}
+(async()=>{
+ await new Promise(r=>{f.onload=r;f.src='../index.html?diagnostics=1&q='+quality+'&fps=5'});await delay(1800);
+ const w=f.contentWindow,c=w.document.querySelector('canvas');
+ await step('initial');
+ for(const [label,delta] of [['zoom-in',-140],['zoom-out',140],['zoom-in-again',-140]])for(let i=0;i<26;i++){
+  w.dispatchEvent(new w.WheelEvent('wheel',{deltaY:delta,deltaMode:0,bubbles:true}));await step(label+' '+i);
+ }
+ const yawBefore=w.__probe().yaw;
+ c.dispatchEvent(new w.PointerEvent('pointerdown',{clientX:480,clientY:300,button:0,buttons:1,pointerId:10,pointerType:'mouse',bubbles:true}));
+ for(let i=1;i<=12;i++){w.dispatchEvent(new w.PointerEvent('pointermove',{clientX:480+i*12,clientY:300-i*8,buttons:1,pointerId:10,pointerType:'mouse',bubbles:true}));await step('drag '+i);}
+ w.dispatchEvent(new w.PointerEvent('pointerup',{button:0,buttons:0,pointerId:10,pointerType:'mouse',bubbles:true}));
+ const released=w.__probe();
+ w.dispatchEvent(new w.PointerEvent('pointermove',{clientX:10,clientY:10,buttons:0,pointerId:10,pointerType:'mouse',bubbles:true}));
+ const final=w.__probe(),dragChanged=Math.abs(final.yaw-yawBefore)>0.01, releaseWorks=!final.drag&&final.targetAlt===released.targetAlt;
+ out.textContent=JSON.stringify({status:failures.length===0&&dragChanged&&releaseWorks?'PASS':'FAIL',frames:results.length,failures:failures.length,quality,dragChanged,releaseWorks,contextLost:final.contextLost,altRange:[Math.min(...results.map(x=>x.alt)),Math.max(...results.map(x=>x.alt))],firstFailures:failures.slice(0,5)},null,2);
+})().catch(e=>out.textContent='ERROR '+e.stack);
+</script></html>

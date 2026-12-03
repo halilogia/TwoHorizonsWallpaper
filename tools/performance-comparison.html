@@ -1,0 +1,29 @@
+<!doctype html><html lang="en" translate="no"><meta charset="utf-8"><meta name="google" content="notranslate"><title>Equal-quality performance comparison</title><style>body{font:14px monospace;background:#151515;color:#eee}iframe{width:1280px;height:720px;border:0}pre{white-space:pre-wrap}canvas{max-width:640px}</style><pre>Measuring...</pre><script>
+const output=document.querySelector('pre'),opts=new URLSearchParams(location.search),alt=opts.get('alt')||'24',frames=40;
+const delay=ms=>new Promise(r=>setTimeout(r,ms));
+async function create(variant){const f=document.createElement('iframe');document.body.appendChild(f);await new Promise(r=>{f.onload=r;f.src='perf-scene.html?variant='+variant+'&q=high&mode=off&t=30&alt='+alt+(opts.has('pacing')?'&hud=1':'&fps=60&freeze=1&hud=0')});await delay(1800);return f;}
+async function capture(w){const i=new Image();i.src=w.__capture(30);await i.decode();const c=document.createElement('canvas');c.width=i.width;c.height=i.height;const x=c.getContext('2d');x.drawImage(i,0,0);return{data:x.getImageData(0,0,c.width,c.height).data,width:c.width,height:c.height};}
+(async()=>{
+ const baseline=await create('baseline'), optimized=await create('optimized');await delay(1000);
+ if(opts.has('pacing')) {
+   await delay(2500);const samples=[];
+   for(let i=0;i<4;i++){
+     const read=f=>{const m=[...f.contentWindow.document.querySelectorAll('span')].map(el=>el.textContent.match(/^(\d+) FPS/)).find(Boolean);return m?Number(m[1]):null};
+     samples.push({baselineFPS:read(baseline),optimizedFPS:read(optimized)});await delay(1000);
+   }
+   output.textContent=JSON.stringify({test:'Live frame pacing: same high quality and 1280x720 render size',samples},null,2);return;
+ }
+ const samples={baseline:[],optimized:[]},runs={};
+ baseline.contentWindow.__bench(6);optimized.contentWindow.__bench(6);
+ for(let j=0;j<7;j++){
+   const order=j%2?[['optimized',optimized],['baseline',baseline]]:[['baseline',baseline],['optimized',optimized]];
+   for(const [name,f] of order){samples[name].push(f.contentWindow.__bench(frames));await delay(25);}
+ }
+ for(const name of ['baseline','optimized'])runs[name]={full:{medianMs:[...samples[name]].sort((a,b)=>a-b)[3],runsMs:samples[name]}};
+ const a=await capture(baseline.contentWindow),b=await capture(optimized.contentWindow);let sum=0,max=0,changed=0;
+ if(a.width!==b.width||a.height!==b.height)throw Error('Render resolution changed');
+ for(let i=0;i<a.data.length;i+=4){let d=0;for(let k=0;k<3;k++){const v=Math.abs(a.data[i+k]-b.data[i+k]);sum+=v;max=Math.max(max,v);d+=v;}if(d>3)changed++;}
+ const result={alt,renderSize:[a.width,a.height],framesPerRun:frames,quality:'high: unchanged 240 steps and particle counts',runs,imageDifference:{meanAbsoluteByte:sum/(a.width*a.height*3),maxByte:max,pixelsOverOneByteMean:changed},speedup:runs.baseline.full.medianMs/runs.optimized.full.medianMs};
+ output.textContent=JSON.stringify(result,null,2);
+})().catch(e=>output.textContent='ERROR '+e.stack);
+</script></html>

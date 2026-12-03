@@ -25,7 +25,7 @@ export const AURUM = {
     [32, 23, -0.54, 8.5, 106, 0, 35, 0]
   ],
   altMin: 1.9, altMax: 32, yawMax: 0.18,
-  alt: 4.05, hs0: -0.57, hs1: -0.36, dolly: 0, mm: 39, holeAz: -0.04, holeEl: 0.078,
+  alt: 24, hs0: -0.57, hs1: -0.36, dolly: 0, mm: 39, holeAz: -0.04, holeEl: -0.018, rings: 1,
   bloom: 0.65, bloomRadius: 0.35, exposure: 0.92
 };
 
@@ -259,6 +259,7 @@ export function createAurum(U) {
       if (smoke) smoke.material.uniforms.uPx.value = px;
     },
     update(t) {
+      if (grass) grass.visible = U.uWheat.value > 0.01;
       const fl = 0.92 + 0.08 * Math.sin(t * 7.0) * Math.sin(t * 3.1);   // lamplight flicker
       windowMat.color.setRGB(2.6 * fl, 1.15 * fl, 0.3 * fl);
     }

@@ -1,13 +1,21 @@
+// GLSL smoothstep has undefined results for descending edges; our fades support both directions.
+const safeMath = /* glsl */ `
+float safeStep(float a, float b, float x) {
+  float t = clamp((x - a) / (b - a), 0.0, 1.0);
+  return t * t * (3.0 - 2.0 * t);
+}
+`;
+
 // GLSL: sky (ray-traced Schwarzschild black hole + lensed stars + water reflection), grass, ground, flowers, embers, final grade.
 // The black hole is a fixed object in the world: the sky shader gets the camera rotation and the world direction of the hole,
 // so panning / lifting the camera moves hole, horizon, house and field together.
 
 export const skyVert = /* glsl */ `
-void main() {
-  gl_Position = vec4(position.xy, 0.9999, 1.0);
-}`;
+void main() { gl_Position = vec4(position.xy, 0.9999, 1.0); }
+`;
 
-export const skyFrag = /* glsl */ `
+export const skyFrag = /* glsl */ `${safeMath}
+
 uniform vec2 uRes;
 uniform float uTime;
 uniform vec3 uHot;
@@ -36,7 +44,7 @@ uniform float uRings;      // how many times a ray may cross the disk plane: 1 =
 #define RIN uRIn
 const float K0 = 0.245;    // default lens (49 mm): the screen scale the water ripples and meteors were tuned for
 
-vec3 gR; vec3 gU; vec3 gF; // frame attached to the hole: right, up, towards the hole
+vec3 gR; vec3 gU; vec3 gF; // frame attached to the hole
 
 float h21(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
@@ -86,7 +94,7 @@ vec3 background(vec3 d) {
     vec3 off = (vec3(h31(id + 3.1), h31(id + 5.7), h31(id + 9.3)) - 0.5) * 0.6;
     float dd = length(f - off);
     float tw = 0.7 + 0.3 * sin(uTime * (1.0 + hh * 5.0) + hh * 60.0);
-    float s = on * smoothstep(0.11, 0.0, dd) * (0.35 + hh) * tw;
+    float s = on * safeStep(0.11, 0.0, dd) * (0.35 + hh) * tw;
     vec3 tint = mix(vec3(0.95, 0.95, 1.0), vec3(1.0, 0.84, 0.62), h31(id + 9.0) * 0.6);
     acc += tint * s * (L == 0 ? 2.6 : 2.0);
   }
@@ -94,8 +102,8 @@ vec3 background(vec3 d) {
   if (band < 0.02) return acc * uStars * (1.0 - 0.92 * uSky);
   vec3 w = d * 3.0 + vec3(1.7, 4.1, 2.3);
   float neb = vn(w * 1.3 + vn(w * 2.0) * 1.2) * 0.55 + vn(d * 9.0) * 0.3 + vn(d * 22.0) * 0.15;
-  float dust = smoothstep(0.52, 0.78, vn(d * 6.5 + 3.0)) * band;
-  vec3 tone = mix(uCool * 1.4, uHot, smoothstep(0.3, 0.8, vn(d * 2.2 + 9.0)));
+  float dust = safeStep(0.52, 0.78, vn(d * 6.5 + 3.0)) * band;
+  vec3 tone = mix(uCool * 1.4, uHot, safeStep(0.3, 0.8, vn(d * 2.2 + 9.0)));
   acc += tone * band * (0.12 + 1.1 * neb * neb) * 0.015 * (1.0 - 0.75 * dust);   // the reference sky is clean black: only a trace of the band, lensed into a faint ring
   return acc * uStars * (1.0 - 0.92 * uSky);
 }
@@ -103,7 +111,7 @@ vec3 background(vec3 d) {
 // accretion disk emission at a hit point on the equatorial plane
 vec4 diskSample(vec3 hit, vec3 rayDir) {
   float rr = clamp(length(hit.xz), 0.5, 30.0);
-  float edge = smoothstep(RIN, RIN + 0.6, rr) * smoothstep(uROut, uROut * 0.5, rr);
+  float edge = safeStep(RIN, RIN + 0.6, rr) * safeStep(uROut, uROut * 0.5, rr);
   float phi = atan(hit.z, hit.x);
   float omega = 2.6 / max(rr * sqrt(rr), 0.05);        // Keplerian: inner gas orbits much faster
   float ph = phi - uTime * omega * 0.45;
@@ -112,7 +120,7 @@ vec4 diskSample(vec3 hit, vec3 rayDir) {
   float coarse = pfbm(vec2(a01 * 6.0 + warp * 0.9, rr * 1.7), 6.0);
   float fine = pfbm(vec2(a01 * 20.0, rr * 9.0), 20.0);
   float fil = pfbm(vec2(a01 * 24.0 + warp, rr * 26.0), 24.0);          // thin strands along the orbit
-  float turb = 0.15 + 1.7 * smoothstep(0.22, 0.82, coarse * 0.42 + fine * 0.28 + fil * 0.38);
+  float turb = 0.15 + 1.7 * safeStep(0.22, 0.82, coarse * 0.42 + fine * 0.28 + fil * 0.38);
 
   float T = pow(clamp(RIN / rr, 0.01, 8.0), 0.75) * 1.3;
   vec2 vxz = vec2(-hit.z, hit.x);
@@ -126,8 +134,8 @@ vec4 diskSample(vec3 hit, vec3 rayDir) {
   float spot = 1.0 + 0.9 * exp(-pow((abs(fract(phi / 6.2831853 - uTime * 0.02 + 0.5) - 0.5)) / 0.06, 2.0));
   float I = clamp(pow(T, 2.2) * turb * pow(g, 3.2) * edge * spot * (1.0 + 0.08 * sin(uTime * 0.7)) * uGain, 0.0, 36.0);
   float tt = clamp(T * g, 0.0, 5.0);
-  vec3 col = mix(uCool, uMid, smoothstep(0.1, 0.7, tt));
-  col = mix(col, uHot, smoothstep(0.8, 1.9, tt));
+  vec3 col = mix(uCool, uMid, safeStep(0.1, 0.7, tt));
+  col = mix(col, uHot, safeStep(0.8, 1.9, tt));
   float alpha = clamp(edge * (0.30 + 0.55 * turb), 0.0, 0.92);
   return vec4(col * I, alpha);
 }
@@ -199,7 +207,7 @@ vec3 trace(vec3 rdW) {
   return clamp(col, vec3(0.0), vec3(48.0));
 }
 
-// fast trace for water reflections: 40 steps, preventing GPU TDR timeouts and context loss
+// Lower-cost water reflections; the render pixel budget also bounds GPU work.
 vec3 traceFast(vec3 rdW) {
   vec3 l = vec3(dot(rdW, gR), dot(rdW, gU), dot(rdW, gF));
   if (l.z < 0.12) return background(rdW);
@@ -276,7 +284,7 @@ vec3 meteor(vec2 p, float k) {
   float along = dot(rel, -dir);
   float perp = dot(rel, vec2(-dir.y, dir.x));
   float tail = step(0.0, along) * exp(-along * 8.0) * exp(-perp * perp * 90000.0);
-  return uHot * tail * 3.0 * on * smoothstep(0.0, 0.08, ph) * smoothstep(0.55, 0.3, ph);
+  return uHot * tail * 3.0 * on * safeStep(0.0, 0.08, ph) * safeStep(0.55, 0.3, ph);
 }
 
 vec3 sky(vec3 d) {
@@ -290,15 +298,18 @@ vec3 sky(vec3 d) {
 
   vec3 night = uCool * 0.03 * (1.0 - clamp(eE * 0.6, 0.0, 1.0));
   night += uMid * 0.34 * exp(-eE / 0.26) * exp(-abs(hx) * 0.22);   // the gold haze that lies on the horizon and runs unbroken into the ground
-  night *= smoothstep(0.9 * R, 1.07 * R, length(ql));   // the shadow stays black
-  vec3 dusk = mix(uSkyLow, uSkyTop, smoothstep(0.0, 1.4, eE));
+  night *= safeStep(0.9 * R, 1.07 * R, length(ql));   // the shadow stays black
+  vec3 dusk = mix(uSkyLow, uSkyTop, safeStep(0.0, 1.4, eE));
   dusk += uBandCol * 0.55 * exp(-eE * 9.0);
   vec3 col = mix(night, dusk, uSky);
-  col += trace(d);
+  vec3 disk = trace(d);
+  // Primary-image mode omits the thin photon ring inside the main arch.
+  if (uRings < 1.5) disk *= safeStep(R * 1.06, R * 1.16, length(ql));
+  col += disk;
   float az = atan(d.x, -d.z);
   vec2 mp = vec2(az, te) / 0.39;
   vec3 met = meteor(mp, 0.0) + meteor(mp + vec2(0.7, 0.2), 2.0) + meteor(mp + vec2(-0.5, -0.1), 4.0);
-  col += met * uStars * (1.0 - uSky) * smoothstep(0.0, 0.2, eE);
+  col += met * uStars * (1.0 - uSky) * safeStep(0.0, 0.2, eE);
   return col;
 }
 
@@ -313,8 +324,8 @@ vec3 skyFast(vec3 d) {
 
   vec3 night = uCool * 0.03 * (1.0 - clamp(eE * 0.6, 0.0, 1.0));
   night += uMid * 0.34 * exp(-eE / 0.26) * exp(-abs(hx) * 0.22);
-  night *= smoothstep(0.9 * R, 1.07 * R, length(ql));
-  vec3 dusk = mix(uSkyLow, uSkyTop, smoothstep(0.0, 1.4, eE));
+  night *= safeStep(0.9 * R, 1.07 * R, length(ql));
+  vec3 dusk = mix(uSkyLow, uSkyTop, safeStep(0.0, 1.4, eE));
   dusk += uBandCol * 0.55 * exp(-eE * 9.0);
   vec3 col = mix(night, dusk, uSky);
   col += traceFast(d);
@@ -327,6 +338,7 @@ void main() {
   gF = normalize(uHoleDir);
   gR = normalize(cross(gF, vec3(0.0, 1.0, 0.0)));
   gU = cross(gR, gF);
+
 
   float hxz = max(length(rd.xz), 1e-4);
   float te = rd.y / hxz;
@@ -343,7 +355,7 @@ void main() {
     vec3 rm = normalize(vec3(rd.x + rip * 0.012 * (dy * 5.0 + 0.2) * K0, -rd.y, rd.z));
     vec3 refl = vec3(0.0);
     if (dy < 0.65) {
-      refl = skyFast(rm);                    // fast 40-step reflection, 100% immune to GPU TDR timeouts
+      refl = skyFast(rm);                    // lower-cost reflected light
     }
     float sink = exp(-dy * 3.2);
     float hxs = dot(rm, gR) / max(dot(rm, gF), 0.05) / 0.39;
@@ -367,7 +379,8 @@ void main() {
   gl_FragColor = vec4(clamp(col, 0.0, 48.0), 1.0);
 }`;
 
-export const grassVert = /* glsl */ `
+export const grassVert = /* glsl */ `${safeMath}
+
 uniform float uTime;
 uniform float uWind;
 uniform float uWheat;
@@ -390,9 +403,9 @@ void main() {
   float height = mix(0.70, 1.35, fract(seed * 7.31)) * (1.0 + tall * 0.45);
 
   // Smooth edge fade across outer perimeter: height shrinks to 0 so there are ZERO sharp box edges
-  float edgeX = smoothstep(165.0, 120.0, abs(aInst.x));
-  float edgeZ = smoothstep(140.0, 105.0, abs(aInst.y + 5.0));
-  height *= edgeX * edgeZ;
+  float edgeX = safeStep(165.0, 120.0, abs(aInst.x));
+  float edgeZ = safeStep(140.0, 105.0, abs(aInst.y + 5.0));
+  height *= edgeX * edgeZ * uWheat;
 
   float width = clamp(0.026 + depth * 0.00035, 0.024, 0.065) * (1.0 - hgt * 0.85);
   vec3 pos = vec3(aInst.x + sideDir.x * side * width, hgt * height, aInst.y + sideDir.y * side * width);
@@ -412,7 +425,8 @@ void main() {
   gl_Position = projectionMatrix * mv;
   vH = hgt; vDepth = length(mv.xyz); vX = pos.x; vSeed = seed; vFace = abs(cos(yaw)); vGust = gust;
 }`;
-export const grassFrag = /* glsl */ `
+export const grassFrag = /* glsl */ `${safeMath}
+
 uniform vec3 uHot;
 uniform vec3 uMid;
 uniform vec3 uCool;
@@ -424,36 +438,41 @@ varying float vFace;
 varying float vGust;
 
 void main() {
-  float far = smoothstep(6.0, 95.0, vDepth);
-  float lit = 0.55 + 0.6 * smoothstep(20.0, -75.0, vX);
+  // Interpolated height can undershoot zero at blade edges. Fractional powers
+  // of that tiny negative value emit NaN, which bloom spreads over the frame.
+  float far = safeStep(6.0, 95.0, vDepth);
+  float lit = 0.55 + 0.6 * safeStep(20.0, -75.0, vX);
   float s = fract(vSeed * 13.7);
   vec3 dry = mix(vec3(0.64, 0.40, 0.10), vec3(0.68, 0.48, 0.15), s);          // rich golden amber straw
   vec3 base = mix(dry * 0.04, dry * 0.25, vH);                                  // dark roots
-  float back = pow(vH, 1.5) * mix(0.15, 1.0, far * far) * lit;                  // light shining through the blade
+  float back = pow(max(vH, 0.0), 1.5) * mix(0.15, 1.0, far * far) * lit;                  // light shining through the blade
   float trans = 0.55 + 0.9 * vFace;
-  vec3 glow = mix(uMid, uHot, smoothstep(0.5, 1.0, vH) * 0.8) * back * trans * (0.7 + 0.7 * s);
-  float glint = step(0.96, fract(vSeed * 53.1)) * pow(vH, 2.8) * mix(0.4, 1.8, far);
+  vec3 glow = mix(uMid, uHot, safeStep(0.5, 1.0, vH) * 0.8) * back * trans * (0.7 + 0.7 * s);
+  float glint = step(0.96, fract(vSeed * 53.1)) * pow(max(vH, 0.0), 2.8) * mix(0.4, 1.8, far);
 
   // Dynamic golden shimmer as wind ripples compress and tilt the wheat heads
-  float sheen = smoothstep(0.35, 0.95, vGust * 0.5 + 0.5) * pow(vH, 2.2) * lit;
+  float sheen = safeStep(0.35, 0.95, vGust * 0.5 + 0.5) * pow(max(vH, 0.0), 2.2) * lit;
   vec3 col = base + glow + uHot * glint * 0.85 + mix(uMid, uHot, 0.75) * sheen * 0.85;
 
-  col *= mix(0.25, 1.0, smoothstep(4.0, 55.0, vDepth));                         // foreground depth
-  col = mix(col, uMid * 0.16, smoothstep(60.0, 110.0, vDepth) * 0.65);          // atmospheric blend
+  col *= mix(0.25, 1.0, safeStep(4.0, 55.0, vDepth));                         // foreground depth
+  col = mix(col, uMid * 0.16, safeStep(60.0, 110.0, vDepth) * 0.65);          // atmospheric blend
   gl_FragColor = vec4(col, 1.0);
 }`;
-export const groundVert = /* glsl */ `
+export const groundVert = /* glsl */ `${safeMath}
+
 varying vec3 vW;
 void main() {
   vec4 w = modelMatrix * vec4(position, 1.0);
   vW = w.xyz;
   gl_Position = projectionMatrix * viewMatrix * w;
 }`;
-export const groundFrag = /* glsl */ `
+export const groundFrag = /* glsl */ `${safeMath}
+
 uniform vec3 uMid;
 uniform vec3 uHot;
 uniform vec3 uCool;
 uniform float uTime;
+uniform float uWheat;
 varying vec3 vW;
 
 float gh21(vec2 p) {
@@ -474,28 +493,34 @@ void main() {
   float vDist = length(vW - cameraPosition);
   float soilNoise = gpn(vW.xz * 0.45);
   vec3 soil = mix(vec3(0.012, 0.007, 0.003), vec3(0.028, 0.016, 0.007), soilNoise);
-  soil += uMid * 0.028 * smoothstep(70.0, 10.0, vDist) * (0.4 + soilNoise);
+  soil += uMid * 0.028 * safeStep(70.0, 10.0, vDist) * (0.4 + soilNoise);
   vec2 cell = floor(vW.xz * vec2(7.0, 4.0));
-  float spark = step(0.965, gh21(cell)) * smoothstep(50.0, 5.0, vDist);
+  float spark = step(0.965, gh21(cell)) * safeStep(50.0, 5.0, vDist);
   soil += mix(uMid, uHot, 0.6) * spark * (0.5 + 1.1 * gh21(cell + 3.7));
 
   // Deep contact shadows anchoring the truck and house firmly into the soil
   vec2 dH = abs(vW.xz - vec2(15.5, -62.0));
   vec2 dT = abs(vW.xz - vec2(-3.7, -38.0));
-  float houseShadow = 1.0 - smoothstep(0.0, 3.5, max(dH.x - 8.5, 0.0) + max(dH.y - 5.8, 0.0));
-  float truckShadow = 1.0 - smoothstep(0.0, 2.5, max(dT.x - 3.4, 0.0) + max(dT.y - 1.6, 0.0));
+  float houseShadow = 1.0 - safeStep(0.0, 3.5, max(dH.x - 8.5, 0.0) + max(dH.y - 5.8, 0.0));
+  float truckShadow = 1.0 - safeStep(0.0, 2.5, max(dT.x - 3.4, 0.0) + max(dT.y - 1.6, 0.0));
   soil *= clamp(1.0 - 0.88 * houseShadow - 0.88 * truckShadow, 0.06, 1.0);
 
   // Under the farm on the right, ground is solid opaque earth; under the hole on the left, it blends to water reflection
-  float waterMask = smoothstep(10.0, -25.0, vW.x) * smoothstep(12.0, 55.0, vDist);
+  float waterMask = safeStep(10.0, -25.0, vW.x) * safeStep(12.0, 55.0, vDist);
   float alpha = clamp(1.0 - waterMask * 0.85, 0.15, 1.0);
+  alpha *= max(uWheat, max(houseShadow, truckShadow) * 0.75);
+  // The wheat tapers off between z=-100 and -145. Fade the exposed soil
+  // through the same far edge so the procedural horizon shows through.
+  // Keep the farmhouse/truck contact area (z=-62/-38) fully grounded.
+  alpha *= 1.0 - safeStep(90.0, 155.0, -vW.z);
   gl_FragColor = vec4(soil, alpha);
 }`;
 
 
 // ---- Viola: lavender field ------------------------------------------------
 // one flower = a thin stalk plus a low-poly dome (position.xyz is the dome's own unit-sphere coordinate; aPart = 1 for the head)
-export const flowerVert = /* glsl */ `
+export const flowerVert = /* glsl */ `${safeMath}
+
 uniform float uTime;
 attribute vec3 aInst;    // x, z, seed
 attribute float aPart;
@@ -529,7 +554,8 @@ void main() {
   vSeed = seed; vDist = length(mv.xyz); vPart = aPart; vTop = pos.y;
 }`;
 
-export const flowerFrag = /* glsl */ `
+export const flowerFrag = /* glsl */ `${safeMath}
+
 uniform float uTime;
 uniform vec3 uBandCol;
 uniform float uFogD;
@@ -542,7 +568,7 @@ varying float vTop;
 void main() {
   // the instanced flowers dissolve into the carpet of the ground shader with distance (ordered dither), so the field has no visible edge
   float dn = 26.0 + 2.2 * uFogD * 0.1;
-  if (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) < smoothstep(dn * 0.65, dn, vDist)) discard;
+  if (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) < safeStep(dn * 0.65, dn, vDist)) discard;
   float s = fract(vSeed * 13.7);
   vec3 vio = mix(vec3(0.045, 0.018, 0.17), vec3(0.14, 0.065, 0.40), s);
   vec3 col;
@@ -553,17 +579,18 @@ void main() {
     // pollen glitter: a gold speck on the crown of some flowers, flickering like a firefly
     float on = step(0.45, fract(vSeed * 91.3));
     float tw = 0.5 + 0.5 * sin(uTime * (0.8 + s * 2.4) + vSeed * 80.0);
-    col += vec3(2.2, 1.35, 0.35) * on * smoothstep(0.70, 0.95, vN.y) * (0.35 + 0.9 * tw);
+    col += vec3(2.2, 1.35, 0.35) * on * safeStep(0.70, 0.95, vN.y) * (0.35 + 0.9 * tw);
   } else {
     col = vec3(0.035, 0.018, 0.08) * (0.4 + vTop);
   }
-  col *= mix(0.55, 1.0, smoothstep(0.0, 0.5, vTop));              // shade between the flowers
-  float fog = smoothstep(uFogD * 0.50, uFogD, vDist);
+  col *= mix(0.55, 1.0, safeStep(0.0, 0.5, vTop));              // shade between the flowers
+  float fog = safeStep(uFogD * 0.50, uFogD, vDist);
   col = mix(col, uBandCol * 0.92, fog * fog);
   gl_FragColor = vec4(col, 1.0);
 }`;
 
-export const violaGroundVert = /* glsl */ `
+export const violaGroundVert = /* glsl */ `${safeMath}
+
 varying vec3 vW;
 void main() {
   vec4 w = modelMatrix * vec4(position, 1.0);
@@ -572,7 +599,8 @@ void main() {
 }`;
 
 // the far field: the flowers become a violet speckled carpet, then dissolve into the haze
-export const violaGroundFrag = /* glsl */ `
+export const violaGroundFrag = /* glsl */ `${safeMath}
+
 uniform float uTime;
 uniform vec3 uBandCol;
 uniform float uFogD;
@@ -587,10 +615,10 @@ vec3 layer(vec2 c, float k) {
   vec2 f = fract(c) - 0.5;
   float hh = h21(id + k);
   vec2 off = (vec2(h21(id + 3.0 + k), h21(id + 7.0 + k)) - 0.5) * 0.7;
-  float blob = smoothstep(0.62, 0.12, length(f - off));
+  float blob = safeStep(0.62, 0.12, length(f - off));
   vec3 vio = mix(vec3(0.04, 0.016, 0.15), vec3(0.15, 0.07, 0.40), hh);
   vec3 col = vio * blob;
-  float spark = step(0.95, h21(id + 11.0 + k)) * smoothstep(0.34, 0.0, length(f - off));
+  float spark = step(0.95, h21(id + 11.0 + k)) * safeStep(0.34, 0.0, length(f - off));
   float tw = 0.5 + 0.5 * sin(uTime * (0.8 + hh * 2.0) + hh * 80.0);
   col += vec3(2.4, 1.6, 0.5) * spark * (0.3 + 0.9 * tw);
   return col;
@@ -601,15 +629,16 @@ void main() {
   vec2 c = vW.xz * sc;
   mat2 rot = mat2(0.8, -0.6, 0.6, 0.8);
   vec3 col = vec3(0.03, 0.02, 0.09) + layer(c, 0.0) + layer(rot * c * 1.37 + 17.0, 5.0) * 0.6;
-  float avg = smoothstep(40.0, 140.0, vDist) * 0.5;
+  float avg = safeStep(40.0, 140.0, vDist) * 0.5;
   col = mix(col, vec3(0.065, 0.03, 0.20) + vec3(1.6, 1.1, 0.4) * 0.014, avg);
-  float fog = smoothstep(uFogD * 0.50, uFogD, vDist);
+  float fog = safeStep(uFogD * 0.50, uFogD, vDist);
   col = mix(col, uBandCol * 0.92, fog * fog);
   gl_FragColor = vec4(col, 1.0);
 }`;
 
 // golden fireflies drifting between the flowers
-export const fireflyVert = /* glsl */ `
+export const fireflyVert = /* glsl */ `${safeMath}
+
 uniform float uTime;
 uniform float uPx;
 attribute vec4 aSeed;
@@ -622,19 +651,21 @@ void main() {
   vec4 mv = viewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mv;
   gl_PointSize = uPx * (0.9 + aSeed.w) * clamp(40.0 / max(-mv.z, 1.0), 2.0, 16.0);
-  vA = pow(0.5 + 0.5 * sin(uTime * (0.7 + aSeed.w * 1.6) + aSeed.x * 60.0), 2.0) * smoothstep(120.0, 20.0, -mv.z);
+  vA = pow(0.5 + 0.5 * sin(uTime * (0.7 + aSeed.w * 1.6) + aSeed.x * 60.0), 2.0) * safeStep(120.0, 20.0, -mv.z);
 }`;
 
-export const fireflyFrag = /* glsl */ `
+export const fireflyFrag = /* glsl */ `${safeMath}
+
 varying float vA;
 void main() {
   float d = length(gl_PointCoord - 0.5) * 2.0;
-  float a = smoothstep(1.0, 0.0, d);
+  float a = safeStep(1.0, 0.0, d);
   gl_FragColor = vec4(vec3(2.4, 1.55, 0.5) * a * a * vA, 1.0);
 }`;
 
 // silhouettes: near-black bodies with a warm Fresnel rim, as if lit from behind by the hole
-export const rimVert = /* glsl */ `
+export const rimVert = /* glsl */ `${safeMath}
+
 varying vec3 vN;
 varying vec3 vV;
 varying vec3 vW;
@@ -646,7 +677,8 @@ void main() {
   gl_Position = projectionMatrix * mv;
 }`;
 
-export const rimFrag = /* glsl */ `
+export const rimFrag = /* glsl */ `${safeMath}
+
 uniform vec3 uHot;
 uniform vec3 uMid;
 uniform vec3 uBase;
@@ -655,15 +687,16 @@ varying vec3 vN;
 varying vec3 vV;
 varying vec3 vW;
 void main() {
-  float f = 1.0 - abs(dot(normalize(vN), normalize(vV)));
+  float f = clamp(1.0 - abs(dot(normalize(vN), normalize(vV))), 0.0, 1.0);
   float rim = pow(f, 3.6);
-  float side = 0.55 + 0.6 * smoothstep(25.0, -35.0, vW.x);   // the left of the frame sits closer to the bright disk side
-  float top = 0.7 + 0.5 * smoothstep(0.0, 6.0, vW.y);
+  float side = 0.55 + 0.6 * safeStep(25.0, -35.0, vW.x);   // the left of the frame sits closer to the bright disk side
+  float top = 0.7 + 0.5 * safeStep(0.0, 6.0, vW.y);
   vec3 col = uBase + mix(uMid, uHot, 0.2) * rim * 1.1 * side * top * uRim;
   gl_FragColor = vec4(col, 1.0);
 }`;
 
-export const emberVert = /* glsl */ `
+export const emberVert = /* glsl */ `${safeMath}
+
 uniform float uTime;
 uniform float uPx;
 attribute vec4 aSeed;
@@ -678,19 +711,21 @@ void main() {
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mv;
   gl_PointSize = uPx * (0.6 + aSeed.z) * clamp(70.0 / max(-mv.z, 1.0), 1.0, 14.0);
-  vA = (0.4 + 0.6 * sin(uTime * (1.0 + aSeed.w * 2.0) + aSeed.x * 40.0)) * smoothstep(0.0, 1.5, p.y) * smoothstep(9.2, 6.0, p.y);
+  vA = (0.4 + 0.6 * sin(uTime * (1.0 + aSeed.w * 2.0) + aSeed.x * 40.0)) * safeStep(0.0, 1.5, p.y) * safeStep(9.2, 6.0, p.y);
 }`;
 
-export const emberFrag = /* glsl */ `
+export const emberFrag = /* glsl */ `${safeMath}
+
 uniform vec3 uHot;
 varying float vA;
 void main() {
   float d = length(gl_PointCoord - 0.5) * 2.0;
-  float a = smoothstep(1.0, 0.0, d);
+  float a = safeStep(1.0, 0.0, d);
   gl_FragColor = vec4(uHot * 1.6 * a * a * max(vA, 0.0), 1.0);
 }`;
 
-export const smokeVert = /* glsl */ `
+export const smokeVert = /* glsl */ `${safeMath}
+
 uniform float uTime;
 uniform float uPx;
 attribute float aSeed;
@@ -704,23 +739,26 @@ void main() {
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mv;
   gl_PointSize = uPx * 3900.0 * (0.6 + 3.0 * life) / max(-mv.z, 1.0);
-  vA = smoothstep(0.0, 0.12, life) * (1.0 - life) * 0.55;
+  vA = safeStep(0.0, 0.12, life) * (1.0 - life) * 0.55;
 }`;
 
-export const smokeFrag = /* glsl */ `
+export const smokeFrag = /* glsl */ `${safeMath}
+
 varying float vA;
 void main() {
   float d = length(gl_PointCoord - 0.5) * 2.0;
-  float a = smoothstep(1.0, 0.0, d);
+  float a = safeStep(1.0, 0.0, d);
   gl_FragColor = vec4(vec3(0.03, 0.018, 0.011), a * a * vA);
 }`;
 
 export const gradeShader = {
   uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uTexel: { value: [1 / 1920, 1 / 1080] }, uHoleUV: { value: [0.5, 0.7] }, uRays: { value: 1.0 }, uFade: { value: 0 }, uHaze: { value: 0 } },
-  vertexShader: /* glsl */ `
+  vertexShader: /* glsl */ `${safeMath}
+
     varying vec2 vUv;
     void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-  fragmentShader: /* glsl */ `
+  fragmentShader: /* glsl */ `${safeMath}
+
     uniform sampler2D tDiffuse;
     uniform float uTime;
     uniform vec2 uTexel;
@@ -732,7 +770,7 @@ export const gradeShader = {
     float h(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
     void main() {
       vec2 q = vUv - 0.5;
-      vec2 ca = q * 0.0035;   // slight chromatic aberration toward the edges
+      vec2 ca = q * 0.0005;   // slight chromatic aberration toward the edges
       vec3 c0 = texture2D(tDiffuse, vUv).rgb;
       float cr = texture2D(tDiffuse, vUv + ca).r;
       float cg = c0.g;

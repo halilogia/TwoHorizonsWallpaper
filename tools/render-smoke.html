@@ -1,0 +1,28 @@
+<!doctype html><meta charset="utf-8"><meta name="google" content="notranslate"><title>Wallpaper render regression</title>
+<style>body{background:#171717;color:#eee;font:14px monospace}iframe{width:960px;height:540px;border:0}pre{white-space:pre-wrap}</style><pre id="results">Running render checks...</pre><iframe id="scene"></iframe>
+<script>
+const results=[], frame=document.querySelector('iframe'), output=document.querySelector('pre');
+const delay=ms=>new Promise(r=>setTimeout(r,ms));
+async function sample(label){
+ const w=frame.contentWindow;
+ const image=new Image(); image.src=w.__capture(); await image.decode();
+ const c=document.createElement('canvas');c.width=160;c.height=90;const x=c.getContext('2d');x.drawImage(image,0,0,160,90);
+ const data=x.getImageData(0,0,160,90).data;let lit=0, brightness=0;
+ for(let i=0;i<data.length;i+=4){const v=data[i]+data[i+1]+data[i+2];if(v>30)lit++;brightness+=v;}
+ const canvas=w.document.querySelector('canvas');
+ const result={label,pass:lit>500,litPixels:lit,meanRGB:Math.round(brightness/(160*90*3)),renderSize:[canvas.width,canvas.height]};results.push(result);output.textContent=JSON.stringify(results,null,2);if(!result.pass)throw Error('Black frame: '+label);
+}
+const opts=new URLSearchParams(location.search);
+(async()=>{
+ await new Promise(resolve=>{frame.onload=resolve;frame.src=opts.get('scene')==='viola'?'../viola.html?q=medium&mode=off&t=120':opts.get('view')==='close'?'../index.html?alt=1.9&q=medium&mode=off&t=300':'../index.html?mode=off&t=120'});
+ await delay(1800);
+ for(const t of [0,120,900,7200]){frame.contentWindow.__capture(t);await sample('Time '+t+' seconds');}
+ if(opts.get('recovery')==='1'){
+ const c=frame.contentWindow.document.querySelector('canvas'),gl=c.getContext('webgl2'),ext=gl.getExtension('WEBGL_lose_context');
+ if(!ext)throw Error('Context-loss extension unavailable');
+ const lost=new Promise(r=>c.addEventListener('webglcontextlost',r,{once:true}));ext.loseContext();await lost;
+ await delay(500);const restored=new Promise(r=>c.addEventListener('webglcontextrestored',r,{once:true}));ext.restoreContext();await restored;await delay(1800);await sample('Restored context');
+ }
+ output.textContent='PASS: '+results.length+' render checks\n'+JSON.stringify(results,null,2);
+})().catch(e=>{output.textContent='FAIL: '+e.stack+'\n'+JSON.stringify(results,null,2)});
+</script>

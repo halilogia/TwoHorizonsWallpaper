@@ -51,7 +51,7 @@ export function startApp(worlds) {
     bloom: 1.0,
     speed: 1.0,
     parallax: true,
-    mode: query.get('mode') || 'follow',   // follow: the camera drifts with the cursor, no click needed (desktop). drag: hold the button. off.
+    mode: query.get('mode') || 'drag',   // Browser default: hold the left button. Wallpaper Engine may opt into follow through its properties.
     stars: 1.0
   };
   const freeze = query.get('freeze') === '1';   // debug: settle, render a few frames and stop (for screenshots)
@@ -86,8 +86,20 @@ export function startApp(worlds) {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.0;
   document.body.appendChild(renderer.domElement);
-  renderer.domElement.addEventListener('webglcontextlost', (e) => { e.preventDefault(); }, false);
-  renderer.domElement.addEventListener('webglcontextrestored', () => { applyQuality(); }, false);
+  let contextLost = false, recoveryScale = 1;
+  renderer.domElement.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();
+    contextLost = true;
+    recoveryScale = Math.max(0.5, recoveryScale * 0.75);
+  }, false);
+  renderer.domElement.addEventListener('webglcontextrestored', () => {
+    // Recreate composer buffers as well as Three's restored scene resources.
+    composer.reset();
+    resize();
+    contextLost = false;
+    acc = 0;
+    clock.getDelta();
+  }, false);
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 1500);
@@ -181,14 +193,18 @@ export function startApp(worlds) {
   // ---- settings application -------------------------------------------
   function applyQuality() {
     const q = QUALITY[settings.quality] || QUALITY.high;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2) * q.pixelRatio);
     for (const k in WORLDS) WORLDS[k].build(q);
     if (sky.material.defines.STEPS !== q.steps) { sky.material.defines.STEPS = q.steps; sky.material.needsUpdate = true; }
     setBloom();
     resize();
   }
   function resize() {
-    const w = window.innerWidth, h = window.innerHeight;
+    // Bound physical pixels, including HiDPI/4K displays: the geodesic shader
+    // otherwise executes millions of 240-step traces per frame and can reset the GPU.
+    const w = Math.max(1, window.innerWidth), h = Math.max(1, window.innerHeight);
+    const q = QUALITY[settings.quality] || QUALITY.high;
+    const budget = settings.quality === 'low' ? 640 * 360 : settings.quality === 'medium' ? 960 * 540 : 1280 * 720;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, q.pixelRatio, Math.sqrt(budget / (w * h))) * recoveryScale);
     renderer.setSize(w, h, false);
     renderer.domElement.style.width = '100vw';
     renderer.domElement.style.height = '100vh';
@@ -205,9 +221,9 @@ export function startApp(worlds) {
   window.addEventListener('resize', resize);
 
   // ---- camera controls -------------------------------------------------
-  // follow (default): the camera drifts with the cursor, no click needed, because Wallpaper Engine passes mouse movement to a desktop wallpaper
+  // Browser default is drag. Follow is the Wallpaper Engine default: it passes mouse movement to a desktop wallpaper
   // but usually swallows the clicks. drag: hold the button. In follow and drag mode a held button also flies the camera, if the host delivers it:
-  // drag sideways = pan, drag up = climb (ALT up to 16 m), wheel = lens, double click = reset, 1 / 2 = scenes, arrow up / down = climb.
+  // drag sideways = pan, drag up = climb (ALT up to 32 m), wheel = lens, double click = reset, 1 / 2 = scenes, arrow up / down = climb.
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
   const smooth = (a, b, x) => { const k = clamp((x - a) / (b - a), 0, 1); return k * k * (3 - 2 * k); };   // GLSL smoothstep (a may be above b)
   // Drag grabs the world: the scene follows the hand sideways (cursor shows grab / grabbing), pulling up climbs. One event path only (pointer events,
@@ -218,11 +234,15 @@ export function startApp(worlds) {
   function onDown(x, y, id = -1) {
     if (settings.mode === 'off') return;
     drag.on = true; drag.x = x; drag.y = y; drag.id = id;
+    // Keep delivering moves/up even when the pointer leaves the canvas.
+    if (id >= 0) { try { renderer.domElement.setPointerCapture(id); } catch { /* synthetic test events have no active pointer */ } }
     setCursor('grabbing');
   }
   function onUp(id = -1) {
     if (id !== -1 && drag.id !== -1 && id !== drag.id) return;
+    const activeId = drag.id;
     drag.on = false; drag.id = -1;
+    if (activeId >= 0 && renderer.domElement.hasPointerCapture?.(activeId)) renderer.domElement.releasePointerCapture(activeId);
     setCursor('grab');
   }
   function onMove(x, y, buttons, id = -1) {
@@ -238,6 +258,7 @@ export function startApp(worlds) {
   }
   function onWheel(e) {
     if (settings.mode === 'off') return;
+    e.preventDefault();
     const dy = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1);   // lines / pages -> pixels
     const s = SCENES[current];
     if (s.rig) target.alt = clamp(target.alt * Math.exp(dy * 0.0011), altMin(), altMax());   // wheel up zooms in along the rig (lens and dolly together)
@@ -246,18 +267,20 @@ export function startApp(worlds) {
   setCursor('grab');
   document.documentElement.style.touchAction = 'none';
   if (hasPointer) {
-    window.addEventListener('pointerdown', (e) => { if (e.button === 0 || e.pointerType !== 'mouse') onDown(e.clientX, e.clientY, e.pointerId); });
+    renderer.domElement.addEventListener('pointerdown', (e) => { if (e.button === 0 || e.pointerType !== 'mouse') { e.preventDefault(); onDown(e.clientX, e.clientY, e.pointerId); } });
+    renderer.domElement.addEventListener('lostpointercapture', (e) => onUp(e.pointerId));
     window.addEventListener('pointerup', (e) => onUp(e.pointerId));
     window.addEventListener('pointercancel', (e) => onUp(e.pointerId));
     window.addEventListener('pointermove', (e) => onMove(e.clientX, e.clientY, e.pointerType === 'mouse' ? e.buttons : 1, e.pointerId));
   } else {
-    window.addEventListener('mousedown', (e) => { if (e.button === 0) onDown(e.clientX, e.clientY); });
+    renderer.domElement.addEventListener('mousedown', (e) => { if (e.button === 0) { e.preventDefault(); onDown(e.clientX, e.clientY); } });
     window.addEventListener('mouseup', () => onUp());
     window.addEventListener('mousemove', (e) => onMove(e.clientX, e.clientY, e.buttons));
   }
   window.addEventListener('blur', () => onUp());
   document.addEventListener('mouseleave', () => onUp());
-  window.addEventListener('wheel', onWheel, { passive: true });
+  window.addEventListener('wheel', onWheel, { passive: false });
+  renderer.domElement.addEventListener('dragstart', (e) => e.preventDefault());
   window.addEventListener('dblclick', resetView);
   window.addEventListener('keydown', (e) => {
     if (e.key === '1' || e.key === '2') { if (SCENE_LIST[Number(e.key) - 1]) requestScene(SCENE_LIST[Number(e.key) - 1]); }
@@ -283,7 +306,7 @@ export function startApp(worlds) {
     }
   };
 
-  const camPos = new THREE.Vector3(), holeDir = new THREE.Vector3(), hv = new THREE.Vector3();
+  const camPos = new THREE.Vector3(), holeDir = new THREE.Vector3(), hv = new THREE.Vector3(), cameraForward = new THREE.Vector3();
   let lastT = 0;
   function update(t) {
     const dt = clamp(t - lastT, 0, 0.1);
@@ -321,13 +344,13 @@ export function startApp(worlds) {
     const camZ = rg ? rg.z : Math.max(alt - s.alt, 0) * s.dolly;   // the rig dollies back as it climbs; Viola: climbing also pulls back, so the astronaut stays in frame
     camera.position.set((rg ? rg.x : 0) + view.yaw * 3.5 + view.fx * 0.7 + Math.sin(t * 0.12) * 0.7, alt, Math.sin(t * 0.06) * 0.8 + camZ);
     camera.rotation.set(Math.atan(-hs * view.tanh), -yaw, 0);
-    camera.fov = 2 * Math.atan(view.tanh) * 180 / Math.PI;
-    camera.updateProjectionMatrix();
+    const fov = 2 * Math.atan(view.tanh) * 180 / Math.PI;
+    if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
     camera.updateMatrixWorld(true);
     U.uTanh.value = view.tanh;
     U.uCamRot.value.setFromMatrix4(camera.matrixWorld);
     U.uFogD.value = 12 + 11 * alt;
-    U.uWheat.value = 1.0;
+    U.uWheat.value = s.id === 'aurum' ? 1.0 - smooth(4.0, 13.0, view.alt) : 1.0;
 
     // the hole is a fixed direction in the sky (with a very slow breathing drift)
     const az = s.holeAz + Math.sin(t * 0.11) * 0.006, el = s.holeEl + Math.sin(t * 0.07) * 0.002;
@@ -335,29 +358,31 @@ export function startApp(worlds) {
     U.uHoleDir.value.copy(holeDir);
     camPos.copy(camera.position);
     hv.copy(holeDir).multiplyScalar(1000).add(camPos).project(camera);
-    const inFront = holeDir.dot(new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion)) > 0;
+    const inFront = holeDir.dot(cameraForward.set(0, 0, -1).applyQuaternion(camera.quaternion)) > 0;
     grade.uniforms.uHoleUV.value = inFront && isFinite(hv.x) && isFinite(hv.y)
       ? [clamp((hv.x + 1) / 2, -0.2, 1.2), clamp((hv.y + 1) / 2, -0.2, 1.2)]
       : [0.5, 0.5];
 
     world().update(t, camera);
 
-    hud.update({ scene: current, mm: rg ? rg.mm : 12 / view.tanh, alt: rg ? view.alt : camera.position.y, dist: s.camD, t, fps: fpsShown, scale: Math.round((QUALITY[settings.quality] || QUALITY.high).pixelRatio * 100) });
+    hud.update({ scene: current, mm: rg ? rg.mm : 12 / view.tanh, alt: rg ? view.alt : camera.position.y, dist: s.camD, t, fps: fpsShown, scale: Math.round(renderer.getPixelRatio() * 100) });
   }
 
-  // debug: milliseconds per frame on the GPU, with parts of the scene switched off (used to see what the frame time is spent on)
+  // debug: synchronized CPU submission + GPU completion time per frame, with parts switched off (used to see what the frame time is spent on)
   window.__bench = (n = 20, f = {}) => {
     const gl = renderer.getContext();
     const b = world().bench(), parts = [...b.models, ...(b.grass ? [b.grass] : [])];   // f.noModels hides the active scene's content, f.noGrass only the wheat
     const was = parts.map((o) => o.visible);
     const sv = sky.visible, bv = bloomPass.enabled;
-    parts.forEach((o) => { o.visible = o === b.grass ? !f.noGrass : !f.noModels; });
-    sky.visible = !f.noSky; bloomPass.enabled = bv && !f.noBloom;
+    const setParts = () => {
+      parts.forEach((o, i) => { o.visible = was[i] && (o === b.grass ? !f.noGrass : !f.noModels); });
+      sky.visible = sv && !f.noSky; bloomPass.enabled = bv && !f.noBloom;
+    };
     const px = new Uint8Array(4);
-    const sync = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);   // reading a pixel makes the CPU wait for the GPU
-    composer.render(); sync();
+    const sync = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    update(30); setParts(); composer.render(); sync();
     const t0 = performance.now();
-    for (let i = 0; i < n; i++) { update(30 + i * 0.016); composer.render(); sync(); }
+    for (let i = 0; i < n; i++) { update(30 + i * 0.016); setParts(); composer.render(); sync(); }
     const ms = (performance.now() - t0) / n;
     parts.forEach((o, i) => { o.visible = was[i]; });
     sky.visible = sv; bloomPass.enabled = bv;
@@ -366,6 +391,35 @@ export function startApp(worlds) {
   // debug helper: window.__capture() returns a JPEG data URL of the current frame (used to make preview.jpg)
   window.__capture = (t) => { if (t !== undefined) update(t); composer.render(); return renderer.domElement.toDataURL('image/jpeg', 0.92); };
   window.__scene = (id) => { applyScene(id); fade = 0; pending = null; };
+
+  // Opt-in GPU diagnostics: inspect linear HDR pixels before bloom spreads invalid values.
+  if (query.get('diagnostics') === '1') {
+    const probeTarget = new THREE.WebGLRenderTarget(320, 180, { type: THREE.FloatType });
+    const pixels = new Float32Array(320 * 180 * 4);
+    window.__probe = (hide = {}) => {
+      const b = world().bench(), objects = [...b.models, ...(b.grass ? [b.grass] : []), sky];
+      const visible = objects.map(o => o.visible), oldTarget = renderer.getRenderTarget(), oldRes = U.uRes.value.clone();
+      if (hide.models) b.models.forEach(o => { o.visible = false; });
+      if (hide.grass && b.grass) b.grass.visible = false;
+      if (hide.sky) sky.visible = false;
+      try {
+        U.uRes.value.set(320, 180);
+        renderer.setRenderTarget(probeTarget); renderer.clear(); renderer.render(scene, camera);
+        renderer.readRenderTargetPixels(probeTarget, 0, 0, 320, 180, pixels);
+        let invalid = 0, first = null;
+        for (let i = 0; i < pixels.length; i += 4) {
+          if (!Number.isFinite(pixels[i]) || !Number.isFinite(pixels[i+1]) || !Number.isFinite(pixels[i+2])) {
+            invalid++; if (!first) first = [i / 4 % 320, Math.floor(i / 4 / 320)];
+          }
+        }
+        return { invalid, first, alt: view.alt, targetAlt: target.alt, yaw: view.yaw, drag: drag.on, mode: settings.mode,
+          contextLost, matrixFinite: camera.matrixWorld.elements.every(Number.isFinite), glError: renderer.getContext().getError() };
+      } finally {
+        renderer.setRenderTarget(oldTarget); U.uRes.value.copy(oldRes);
+        objects.forEach((o,i) => { o.visible = visible[i]; });
+      }
+    };
+  }
 
   // ---- loop ------------------------------------------------------------
   applyScene(settings.scene === 'cycle' || !SCENES[settings.scene] ? FIRST : settings.scene);
@@ -376,16 +430,17 @@ export function startApp(worlds) {
   if (query.get('cx')) { cursor.x = Number(query.get('cx')); cursor.y = Number(query.get('cy') || 0); }
   applyQuality();
   const clock = new THREE.Clock();
-  let sim = Number(query.get('t')) || 0, acc = 0, shots = 0;
+  let sim = Number(query.get('t')) || 0, acc = 0, renderDelta = 0, shots = 0;
   function frame() {
     requestAnimationFrame(frame);
-    if (freeze && shots >= 15) return;
+    if (contextLost || document.hidden || (freeze && shots >= 15)) { clock.getDelta(); return; }
     const dt = clock.getDelta();
-    acc += dt;
+    acc += dt; renderDelta += dt;
     const step = 1 / Math.max(settings.fps, 5);
     if (acc < step - 0.0005) return;
-    const d = freeze ? 0.016 : Math.min(acc, 0.1) * settings.speed;
-    acc = 0;
+    const d = freeze ? 0.016 : Math.min(renderDelta, 0.1) * settings.speed;
+    // Keep leftover pacing time; simulation uses actual time since the last render.
+    acc = Math.max(0, acc - step); if (acc >= step) acc %= step; renderDelta = 0;
     update(sim + d);
     composer.render();
     shots++;
