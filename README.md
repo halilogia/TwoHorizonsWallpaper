@@ -111,6 +111,12 @@ TwoHorizonsWallpaper/
 
 ---
 
+## 🙏 Inspiration & Reference
+
+- **Original Concept & Visual Reference:** Inspired by **Bee ([@thtbee_](https://x.com/thtbee_))**'s *Two Black Hole Horizons* Three.js showcase ([X post](https://x.com/thtbee_/status/2113301369826464147)).
+
+---
+
 ## 📄 License
 
 This project is licensed under the **GNU General Public License v3.0** — see the [LICENSE](LICENSE) file for details.
