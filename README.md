@@ -1,5 +1,6 @@
 # Two Horizons
 
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-GitHub%20Pages-success.svg?logo=github)](https://halilogia.github.io/TwoHorizonsWallpaper/)
 [![Version](https://img.shields.io/badge/version-1.0.0-blue.svg)](package.json)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 [![Three.js](https://img.shields.io/badge/Three.js-0.170-black?logo=three.js)](package.json)
